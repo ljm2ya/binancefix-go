@@ -1,14 +1,15 @@
-module github.com/yourusername/binancefix-go
+module github.com/ljm2ya/binancefix-go
 
-go 1.21
+go 1.23
+
+toolchain go1.24.4
+
+require github.com/quickfixgo/quickfix v0.9.10
 
 require (
-	github.com/quickfixgo/quickfix v0.6.3
-	github.com/gorilla/websocket v1.5.0
-)
-
-require (
+	github.com/pires/go-proxyproto v0.7.0 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
-	github.com/shopspring/decimal v1.3.1 // indirect
-	golang.org/x/net v0.0.0-20220722155237-a158d28d115b // indirect
+	github.com/quagmt/udecimal v1.8.0 // indirect
+	github.com/shopspring/decimal v1.4.0 // indirect
+	golang.org/x/net v0.24.0 // indirect
 )

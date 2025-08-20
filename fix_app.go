@@ -1,6 +1,7 @@
 package binancefix
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -27,7 +28,38 @@ func (app *fixApplication) OnLogout(sessionID quickfix.SessionID) {
 }
 
 // ToAdmin is called for admin messages being sent
-func (app *fixApplication) ToAdmin(message *quickfix.Message, sessionID quickfix.SessionID) {}
+func (app *fixApplication) ToAdmin(message *quickfix.Message, sessionID quickfix.SessionID) {
+	msgType, err := message.Header.GetString(quickfix.Tag(35))
+	if err != nil {
+		return
+	}
+	
+	// Handle Logon message (MsgType = A)
+	if msgType == "A" {
+		app.addLogonAuthentication(message)
+	}
+}
+
+// addLogonAuthentication adds Binance-specific authentication fields to logon message
+func (app *fixApplication) addLogonAuthentication(message *quickfix.Message) {
+	// Get sequence number and sending time from the message
+	msgSeqNum, _ := message.Header.GetString(quickfix.Tag(34))
+	sendingTime, _ := message.Header.GetString(quickfix.Tag(52))
+	
+	// Create signature
+	signature, err := CreateLogonSignature(app.client.privateKey, app.client.apiKey, msgSeqNum, sendingTime)
+	if err != nil {
+		// Log error but don't fail - let the connection attempt proceed
+		return
+	}
+	
+	// Add required authentication fields
+	message.Body.SetString(quickfix.Tag(553), app.client.apiKey)      // Username = API Key
+	message.Body.SetString(quickfix.Tag(96), signature)              // RawData = Signature
+	message.Body.SetString(quickfix.Tag(98), "0")                    // EncryptMethod = None
+	message.Body.SetString(quickfix.Tag(141), "Y")                   // ResetSeqNumFlag = Y
+	message.Body.SetString(quickfix.Tag(25035), "1")                 // MessageHandling = UNORDERED
+}
 
 // ToApp is called for application messages being sent
 func (app *fixApplication) ToApp(message *quickfix.Message, sessionID quickfix.SessionID) error {
@@ -36,6 +68,22 @@ func (app *fixApplication) ToApp(message *quickfix.Message, sessionID quickfix.S
 
 // FromAdmin is called for admin messages received
 func (app *fixApplication) FromAdmin(message *quickfix.Message, sessionID quickfix.SessionID) quickfix.MessageRejectError {
+	msgType, err := message.Header.GetString(quickfix.Tag(35))
+	if err != nil {
+		return nil
+	}
+	
+	// Handle Logout message (MsgType = 5) - check for rejection reasons
+	if msgType == "5" {
+		if text, err := message.Body.GetString(quickfix.Tag(58)); err == nil {
+			// Send error to error channel
+			select {
+			case app.client.errorChannel <- fmt.Errorf("logon rejected: %s", text):
+			default:
+			}
+		}
+	}
+	
 	return nil
 }
 
@@ -43,7 +91,7 @@ func (app *fixApplication) FromAdmin(message *quickfix.Message, sessionID quickf
 func (app *fixApplication) FromApp(message *quickfix.Message, sessionID quickfix.SessionID) quickfix.MessageRejectError {
 	start := time.Now()
 	
-	msgType, err := message.Header.GetString(35) // MsgType tag
+	msgType, err := message.Header.GetString(quickfix.Tag(35)) // MsgType tag
 	if err != nil {
 		app.client.errorChannel <- err
 		return nil
@@ -93,13 +141,13 @@ func (app *fixApplication) parseTradeData(message *quickfix.Message) []*TradeDat
 	var trades []*TradeData
 	
 	// Get number of entries
-	noMDEntries, err := message.Body.GetString("268") // NoMDEntries
+	noMDEntries, err := message.Body.GetString(quickfix.Tag(268)) // NoMDEntries
 	if err != nil {
 		return trades
 	}
 	
-	numEntries, err := strconv.Atoi(noMDEntries)
-	if err != nil {
+	numEntries, parseErr := strconv.Atoi(noMDEntries)
+	if parseErr != nil {
 		return trades
 	}
 	
@@ -116,7 +164,7 @@ func (app *fixApplication) parseTradeData(message *quickfix.Message) []*TradeDat
 
 func (app *fixApplication) parseTradeEntry(message *quickfix.Message, index int) *TradeData {
 	// Get MD entry type
-	entryType, err := message.Body.GetString("269") // MDEntryType
+	entryType, err := message.Body.GetString(quickfix.Tag(269)) // MDEntryType
 	if err != nil || entryType != MDEntryTypeTrade {
 		return nil // Not a trade entry
 	}
@@ -125,38 +173,38 @@ func (app *fixApplication) parseTradeEntry(message *quickfix.Message, index int)
 	trade := app.client.messagePool.GetTradeData()
 	
 	// Symbol
-	if symbol, err := message.Body.GetString("55"); err == nil {
+	if symbol, err := message.Body.GetString(quickfix.Tag(55)); err == nil {
 		trade.Symbol = symbol
 	}
 	
 	// Price
-	if priceStr, err := message.Body.GetString("270"); err == nil {
+	if priceStr, err := message.Body.GetString(quickfix.Tag(270)); err == nil {
 		if price, err := strconv.ParseFloat(priceStr, 64); err == nil {
 			trade.Price = price
 		}
 	}
 	
 	// Quantity
-	if qtyStr, err := message.Body.GetString("271"); err == nil {
+	if qtyStr, err := message.Body.GetString(quickfix.Tag(271)); err == nil {
 		if qty, err := strconv.ParseFloat(qtyStr, 64); err == nil {
 			trade.Quantity = qty
 		}
 	}
 	
 	// Trade ID
-	if tradeIDStr, err := message.Body.GetString("1003"); err == nil {
+	if tradeIDStr, err := message.Body.GetString(quickfix.Tag(1003)); err == nil {
 		if tradeID, err := strconv.ParseInt(tradeIDStr, 10, 64); err == nil {
 			trade.TradeID = tradeID
 		}
 	}
 	
 	// Aggressor side (buyer/seller)
-	if side, err := message.Body.GetString("64"); err == nil {
+	if side, err := message.Body.GetString(quickfix.Tag(64)); err == nil {
 		trade.BuyerMaker = strings.ToUpper(side) == "B"
 	}
 	
 	// Timestamp
-	if timeStr, err := message.Body.GetString("272"); err == nil {
+	if timeStr, err := message.Body.GetString(quickfix.Tag(272)); err == nil {
 		if timestamp, err := time.Parse("20060102-15:04:05.000", timeStr); err == nil {
 			trade.Timestamp = timestamp
 		} else {

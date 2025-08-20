@@ -33,16 +33,19 @@ import (
 )
 
 func main() {
-    // Load credentials from environment or file
+    // Load credentials - required even for market data
     apiKey := os.Getenv("BINANCE_API_KEY")
     privateKey, err := binancefix.LoadPrivateKeyFromFile("private_key.pem")
     if err != nil {
         log.Fatal(err)
     }
     
-    // Create client
+    // Create client with credentials
     client := binancefix.NewBinanceFIXClient(apiKey, privateKey)
     defer client.Close()
+    
+    // IMPORTANT: Enable native TLS for best performance  
+    client.EnableNativeTLS()
     
     // Define trade handler
     tradeHandler := func(trade *binancefix.TradeData) {
@@ -66,12 +69,32 @@ func main() {
 }
 ```
 
+## Requirements and Setup
+
+### Binance FIX API Credentials
+
+**IMPORTANT**: API key and Ed25519 private key are required even for market data subscriptions.
+
+1. **Enable FIX API**: Go to your Binance account and enable FIX API access
+2. **Generate Ed25519 Key Pair**: 
+   ```bash
+   openssl genpkey -algorithm Ed25519 -out private_key.pem
+   openssl pkey -in private_key.pem -pubout -out public_key.pem
+   ```
+3. **Upload Public Key**: Add the public key to your Binance account
+4. **IP Whitelist**: Add your server IPs to the whitelist
+
+### TLS Connection (Automatically Handled)
+
+The library uses native TLS connections to `fix-md.binance.com:9000` for optimal performance and reliability.
+
 ## Advanced Usage
 
 ### Using Channels for Processing
 
 ```go
 client := binancefix.NewBinanceFIXClient(apiKey, privateKey)
+client.EnableNativeTLS() // Always enable for Binance
 
 // Process trades via channels
 go func() {

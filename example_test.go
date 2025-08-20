@@ -8,31 +8,52 @@ import (
 )
 
 func TestSubscribeTradeStream(t *testing.T) {
-	// Generate test key pair
+	// Generate test key pair for testing
 	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("Failed to generate key pair: %v", err)
 	}
 	
+	// Create client with test credentials
 	client := NewBinanceFIXClient("test_api_key", privateKey)
 	defer client.Close()
 	
-	// Test trade handler
-	receivedTrades := make(chan *TradeData, 100)
-	tradeHandler := func(trade *TradeData) {
-		receivedTrades <- trade
-	}
+	// Set a shorter timeout for testing
+	client.SetConnectionTimeout(10 * time.Second)
 	
-	// Note: This test would require actual Binance credentials to run
-	// For now, we just test the client initialization
-	
+	// Test client initialization
 	if client == nil {
 		t.Fatal("Client should not be nil")
 	}
 	
-	if !client.IsConnected() {
-		// Expected when not actually connected
-		t.Log("Client not connected (expected for test)")
+	if client.IsConnected() {
+		t.Fatal("Client should not be connected initially")
+	}
+	
+	// Enable native TLS for better reliability
+	client.EnableNativeTLS()
+	
+	// Test that SubscribeTradeStream can connect to market data endpoint
+	symbols := []string{"BTCUSDT"}
+	tradeHandler := func(trade *TradeData) {
+		t.Logf("Received trade: %+v", trade)
+	}
+	
+	// This should attempt to connect to the market data endpoint
+	err = client.SubscribeTradeStream(symbols, tradeHandler)
+	if err != nil {
+		t.Logf("Connection failed (expected with test credentials): %v", err)
+		// This is expected to fail with test credentials - 
+		// real Binance API key and private key are needed for actual connection
+	} else {
+		t.Logf("Successfully connected to Binance market data!")
+		
+		// Wait a bit to see if we receive any data
+		time.Sleep(2 * time.Second)
+		
+		if client.IsConnected() {
+			t.Logf("Client is connected to market data feed")
+		}
 	}
 }
 
